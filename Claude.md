@@ -17,10 +17,12 @@
 - Redact SSN/ITIN/full account numbers BEFORE any LLM call (src/redact.ts); keep last4.
 - Worker calls: count tokens; >90,000 input → split. Never cross 100K (Luna/Haiku price cliff).
 - Models: chief GPT-6 Sol, worker GPT-6 Luna; failover Claude Opus 5.5 / Haiku 5.5. All via src/llm/gateway.ts → llm_usage.
+- The brand and the inbound domain are configuration (`APP_NAME`, `INBOUND_DOMAIN` in `wrangler.toml`), never source: nothing in `src/` or `web/` may hardcode either. The PWA reads
+  them from `GET /api/public/meta`, `GET /api/home` and `GET /api/inbox/setup` (§10).
 
 ## 1. Stack
 Workers (Paid), Workflows, D1 (control + shard DBs), R2 (encrypted docs), KV (encrypted OAuth tokens), Email Routing
-(catch-all → Email Worker), Email Sending (Receipt), Queues. Pages (React/Vite PWA + Web Push). Stripe Billing (Entity
+(catch-all → Email Worker), Email Sending (Receipt), Queues. The member PWA (React/Vite, §10) is served by the Worker as Static Assets, with payload-less Web Push. Stripe Billing (Entity
 Standard account). Google scopes: openid email calendar.events.readonly calendar.freebusy. Duffel search only.
 
 ## 2. D1 constraints, plans and the share card
@@ -483,8 +485,47 @@ launch" + 10-min interview.
 | Founder load | ≤ 20 manual min/household/day by Day 6 |
 Fail any → do not automate; iterate templates, rerun with new households.
 
+## 10. The member PWA (Milestone 8: `web/`, Workers Static Assets)
+**Layout.** `web/` is a React 19 + TypeScript + Tailwind (v4) + Vite single-page app; nothing of it lives in `src/`, so the "only `src/net/egress.ts` may call global `fetch()`" scan
+stays about the Worker. `npm run build:web` runs `tsc --noEmit -p web/tsconfig.json` first (Vite does not typecheck) and then `vite build` (root `vite.config.ts`, `root: web`) into
+`dist/client`. `npm run typecheck` covers `src`, `test` and `web`. `npm run check:bundle` builds the web app first, because `wrangler.toml`'s assets directory must exist; CI builds it
+before the bundle check. `npm run dev:web` is Vite's dev server, proxying `/api` and `/apps` to `wrangler dev` on :8787.
+
+**Routing (`[assets]` in `wrangler.toml`).** `directory = "./dist/client"`, `binding = "ASSETS"`, `not_found_handling = "single-page-application"`, `run_worker_first = ["/api/*", "/apps/*"]`.
+In production the platform answers every other path from the assets itself (an unknown path becomes `index.html`, the SPA's client route), so the Worker only sees `/api/*` and `/apps/*`.
+`src/workers/front.ts` (called by `src/index.ts`) applies the same rule where the Worker does see a request: a GET or HEAD for a non-API, non-app path goes to `env.ASSETS.fetch`.
+It never delegates `/api/*` (an unknown API path stays a JSON 404) or `/apps/*` (a hosted app is never answered by the SPA shell). Every existing route is unchanged.
+The SPA fallback answers navigations (`Sec-Fetch-Mode: navigate`); `test/milestone8.test.ts` runs the real Worker and assets under `wrangler dev` to prove the routing.
+
+**Client routes.** `/welcome` (signed out: the cash-recovery headline, a sample receipt, the trust badges, the 18+ attestation the Worker requires for a new account, and one
+"Continue with Google" link to `/api/auth/google/login?attest_18=1`), `/onboarding` (3 steps: cards, inbox forwarding, statement + push), `/` (Home feed), `/goals`, `/receipt`, `/settings`.
+After Google sign-in (`/?signed_in=1`) a household with no saved card starts in `/onboarding`. Every screen renders loading, empty, error, partial and full states.
+
+**API client (`web/src/lib/api.ts`).** The only code that calls the network. Same-origin, `credentials: 'include'`; every POST/PUT/PATCH/DELETE also sends `X-Requested-With: XMLHttpRequest`.
+The Worker's CSRF rule is unchanged (`passesCsrf`: a cookie-authenticated write must carry an Origin equal to the request's own origin, which a browser sets by itself); the extra header is not a
+substitute. Its interfaces mirror the Worker's responses: `test/milestone8.test.ts` asserts, at compile time, that each is mutually assignable with the backend type, and at run time that
+real responses carry exactly the declared keys. It uses `globalThis.fetch` (the same function as `window.fetch`) so the module also runs under the Worker-side test harness.
+
+**Endpoints added for the PWA (no migration).** `GET /api/public/meta` {app_name, inbound_domain, gmail_oauth_enabled, vapid_public_key} and `GET /api/public/manifest.webmanifest` (the manifest
+named from `APP_NAME`; `web/public/manifest.webmanifest` is a neutral fallback), both public; `GET /api/cards/catalog` and `POST /api/cards {card_products}` (onboarding step 1: only products in
+`benefit_catalog` are accepted; a grounded `card_product` fact, credit periods that start `unconfirmed`, and a sweep; never a card number); `POST /api/missions/<run_id>/retry` (restarts a card halted
+for credits exactly as `start` does, 409 otherwise); `POST /api/goals/preview` (the exact credits and cap, from the rule that charges them). `GET /api/home` and `GET /api/inbox/setup` also return
+`app_name` and `inbound_domain`, `GET /api/inbox/setup` returns `gmail_oauth_enabled`, and each Home card returns `template_key` and `credit_cost`.
+
+**Which button a card shows** follows its state: `R1_STAGED` Start (its `r2_label`) / Not for me; `R2_AWAITING` with a `payload_hash` Approve (sending that hash) / Not for me; `R3_LINK_ISSUED` Open link
+(a plain deep link, never fetched) then "I did it"; `INSUFFICIENT_CREDITS` Top up / Retry; working states none. A 402 from start or retry, or a card in `INSUFFICIENT_CREDITS`, opens the top-up modal
+(the three packs from `GET /api/credits/balance`, `POST /api/credits/checkout`, and the auto-recharge toggle with its monthly cap).
+
+**Polling** is 3 s, doubling after errors up to 30 s, and stops on unmount, when the thing it watches is final (forwarding verified; a goal waiting for approval or finished) or when nothing is working.
+
+**Service worker (`web/public/sw.js`).** Payload-less Web Push only: on `push` it never reads `event.data`; it fetches `/api/home` with the session cookie and shows a generic notification from the
+counts; `notificationclick` focuses an open window of the app or opens `/`. It caches nothing and intercepts no request.
+
+**Tests.** `test/milestone8.test.ts` (the web client against the real handlers over local D1/R2/KV, the build, and `wrangler dev`) and `web/test/*.test.ts(x)` (pure UI logic, the service worker in a
+Node `vm`, and every screen rendered to markup in each state) are run by `npm test`; `node scripts/test.mjs web/test` runs only the PWA's own.
+
 ## 9. Build order
 Schema + redaction + email → CSV/PDF + headroom + credits → Calendar → NightlySweep + 3 templates → Receipt →
 MissionRunWF + Stripe credits → DropAlarm/PriceWatch + affiliate → inbox funnel + life-admin triggers + dormant Gmail sync engine (M6) →
-GoalExecutionWF + sandboxed micro-apps + the flag-gated Gmail consent flow (M7) →
+GoalExecutionWF + sandboxed micro-apps + the flag-gated Gmail consent flow (M7) → the member PWA in `web/` on Workers Static Assets (M8, §10) →
 Google verification → launch → CASA AL1 → flip `ENABLE_GMAIL_OAUTH` (restricted scope, v2) → Plaid (v2).

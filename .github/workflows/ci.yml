@@ -20,6 +20,8 @@ jobs:
         run: npm run typecheck
       - name: Tests (real local D1 + R2 via wrangler / workerd)
         run: npm test
+      - name: Build the PWA (web/ -> dist/client, typechecked first)
+        run: npm run build:web
       - name: Worker bundles (entrypoint, Workflow classes and bindings resolve)
         run: npm run check:bundle
         env:
