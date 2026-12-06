@@ -4,6 +4,7 @@
  *   POST /api/missions/<run_id>/start     tap a staged card: starts MissionRunWF (instance id = run_id) which takes the card over.
  *   POST /api/missions/<run_id>/approve   body {payload_hash}: the member approves the exact card they saw (R2). Sent to the waiting
  *                                         Workflow as event `approve:<run_id>`.
+ *   POST /api/missions/<run_id>/retry     restart a card halted for credits (state INSUFFICIENT_CREDITS) after a top-up, as `start` does; 409 for any other state.
  *   POST /api/missions/<run_id>/decline   "Not for me". A staged card is declined directly; a card awaiting approval gets a decline event.
  *   POST /api/missions/<run_id>/confirm   "I did it" after the deep link: event `confirmed:<run_id>`.
  *   POST /api/push/subscribe              body {endpoint, keys?}: stores the member's Web Push subscription (allowed push hosts only).
@@ -33,10 +34,10 @@ function workflowOf(env: Env, run: RunRecord): { binding: Workflow<unknown>; id:
   return { binding: binding as Workflow<unknown>, id: instance };
 }
 
-export function parseMissionPath(path: string): { run_id: string; action: 'start' | 'approve' | 'decline' | 'confirm' } | null {
-  const m = /^\/api\/missions\/([^/]+)\/(start|approve|decline|confirm)$/.exec(path);
+export function parseMissionPath(path: string): { run_id: string; action: 'start' | 'retry' | 'approve' | 'decline' | 'confirm' } | null {
+  const m = /^\/api\/missions\/([^/]+)\/(start|retry|approve|decline|confirm)$/.exec(path);
   if (m === null || !RUN_ID.test(m[1]!)) return null;
-  return { run_id: m[1]!, action: m[2] as 'start' | 'approve' | 'decline' | 'confirm' };
+  return { run_id: m[1]!, action: m[2] as 'start' | 'retry' | 'approve' | 'decline' | 'confirm' };
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
@@ -134,6 +135,9 @@ export async function handleMission(request: Request, env: Env, auth: Auth, rout
   switch (route.action) {
     case 'start':
       return start(env, auth, run, now);
+    case 'retry':
+      // the same restart as `start`, but only for a run halted for credits: the top-up modal's "Retry" never starts a fresh card by accident
+      return run.state === 'INSUFFICIENT_CREDITS' ? start(env, auth, run, now) : error(409, 'not_retryable', `A card in state ${run.state} is not waiting on credits.`);
     case 'approve': {
       const body = await readJson(request);
       const hash = body !== null && typeof body['payload_hash'] === 'string' ? body['payload_hash'] : null;

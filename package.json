@@ -8,21 +8,31 @@
     "node": ">=20"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p web/tsconfig.json",
     "test": "node scripts/test.mjs",
-    "check:bundle": "wrangler deploy --dry-run --outdir dist",
+    "check:bundle": "npm run build:web && wrangler deploy --dry-run --outdir dist/worker",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "build:web": "tsc --noEmit -p web/tsconfig.json && vite build",
+    "dev:web": "vite"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261125.1",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
+    "vite": "^8.4.1",
     "wrangler": "^4.168.0"
   },
   "dependencies": {
-    "postal-mime": "^4.2.1"
+    "postal-mime": "^4.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

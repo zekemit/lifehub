@@ -42,6 +42,8 @@ export interface Env {
   DROP_ALARM_WF: Workflow<DropAlarmParams>;
   PRICE_WATCH_WF: Workflow<PriceWatchParams>;
   GOAL_EXECUTION_WF: Workflow<GoalExecutionParams>;
+  /** Workers Static Assets: the built PWA (wrangler.toml [assets]). Absent in tests that call the API directly. */
+  ASSETS?: Fetcher;
   /** Encrypted OAuth tokens (wrangler.toml [[kv_namespaces]]). Values are AES-GCM under the household DEK. */
   KV: KVNamespace;
   /** Secrets (`wrangler secret put`): 32-byte base64 key-encryption key, and the two LLM provider keys. */

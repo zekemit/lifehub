@@ -2,7 +2,7 @@
  * src/index.ts — Worker entrypoint: HTTP API, Email Routing handler, hourly cron, and the Workflow class exports.
  */
 
-import { handleApi } from './workers/api';
+import { handleFetch } from './workers/front';
 import { handleEmail, type InboundMessage } from './workers/emailRouter';
 import { runScheduled } from './workers/scheduled';
 import type { Env } from './types';
@@ -19,7 +19,7 @@ export { PriceWatchWF } from './workflows/priceWatchWF';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    return handleApi(request, env);
+    return handleFetch(request, env);
   },
   async email(message: InboundMessage, env: Env): Promise<void> {
     await handleEmail(message, env);

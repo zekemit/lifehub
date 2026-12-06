@@ -855,8 +855,14 @@ test('COLD START: Calendar + Cards + a sample Monarch CSV yield 3 quote-grounded
 test('COLD START: Calendar + Cards only (no CSV) still gives 3 cards, marked unconfirmed, with the occasion fallback', async () => {
   const s = await buildScenario({ csv: false, occasionInDays: 20 });
   const { result } = await runSweep(s.h);
-  assert.deepEqual(result.triggers.staged.map((c) => c.trigger_key).sort(), ['T_ANNUAL_FEE_ROI', 'T_EXPIRING_CREDIT']);
-  assert.deepEqual(result.cold_start.staged.map((c) => c.trigger_key), ['T_OCCASION_PLAN']);
+  // How many benefit periods are about to end depends on the calendar (a quarter, half-year or year boundary within the window adds expiring-credit
+  // candidates), so the number of trigger cards varies with the date this runs. Home holds three: the occasion fallback takes a slot only if the triggers left one.
+  const keys = result.triggers.staged.map((c) => c.trigger_key);
+  assert.ok(keys.includes('T_ANNUAL_FEE_ROI') && keys.includes('T_EXPIRING_CREDIT'));
+  assert.ok(keys.every((k) => k === 'T_ANNUAL_FEE_ROI' || k === 'T_EXPIRING_CREDIT'));
+  assert.equal(keys.filter((k) => k === 'T_ANNUAL_FEE_ROI').length, 1);
+  const roomForOccasion = keys.length < 3;
+  assert.deepEqual(result.cold_start.staged.map((c) => c.trigger_key), roomForOccasion ? ['T_OCCASION_PLAN'] : []);
   assert.equal(result.cold_start.unlock_scan, false);
   const home = await getHome(db, s.h.household_id, new Date());
   assert.equal(home.cards.length, 3);
@@ -865,9 +871,11 @@ test('COLD START: Calendar + Cards only (no CSV) still gives 3 cards, marked unc
   assert.match(credit.title, /can't see this card's spending yet/);
   assert.equal(credit.confidence, 0.5);
   assert.equal(home.cards.find((c) => c.trigger_key === 'T_ANNUAL_FEE_ROI')!.unconfirmed, true);
-  const plan = home.cards.find((c) => c.trigger_key === 'T_OCCASION_PLAN')!;
-  assert.deepEqual(plan.evidence.map((e) => e.predicate).sort(), ['event_date', 'event_kind']);
-  assert.match(plan.title, /Our Anniversary is /);
+  if (roomForOccasion) {
+    const plan = home.cards.find((c) => c.trigger_key === 'T_OCCASION_PLAN')!;
+    assert.deepEqual(plan.evidence.map((e) => e.predicate).sort(), ['event_date', 'event_kind']);
+    assert.match(plan.title, /Our Anniversary is /);
+  }
   // nothing here overstates: unconfirmed money is counted at half weight
   const full = home.cards.reduce((sum, c) => sum + c.recoverable_cents, 0);
   assert.ok(home.header.found_cents < full);

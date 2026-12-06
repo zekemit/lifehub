@@ -12,6 +12,8 @@
  *   POST /api/missions/<run_id>/(start|approve|decline|confirm), POST /api/push/subscribe   (src/workers/missions.ts)
  *   GET  /api/inbox/setup, POST /api/inbox/sync, POST /api/claims/warranty   (src/workers/inbox.ts)
  *   GET/POST /api/goals, GET /api/goals/<id>, POST /api/goals/<id>/(approve|decline|retry)   (src/workers/goalsApi.ts)
+ *   GET  /api/public/meta, /api/public/manifest.webmanifest   public: the configured brand for the signed-out PWA (src/workers/meta.ts)
+ *   GET  /api/cards/catalog, POST /api/cards   onboarding step 1: the tracked card products, and saving the ones the member carries (src/workers/cards.ts)
  *   GET  /api/auth/google/gmail-connect, /api/auth/google/gmail-callback   403 CASA_PENDING unless ENABLE_GMAIL_OAUTH is "true" (src/workers/auth.ts)
  *   ANY  /apps/<household_id>/<slug>/...   hosted micro-apps; their own credentials (session or signed token) and rules (src/builder/microAppRuntime.ts)
  *
@@ -30,6 +32,8 @@ import { GMAIL_CALLBACK_PATH, GMAIL_CONNECT_PATH, authenticate, gmailOauthDisabl
 import { error, isAlreadyExists, json } from './http';
 import { handleAutoRecharge, handleBalance, handleCheckout } from './billing';
 import { handleConciergeAction, handleCreateAlarm, handleCreateWatch, parseConciergePath } from './concierge';
+import { handleCardCatalog, handleSaveCards } from './cards';
+import { handleManifest, handlePublicMeta } from './meta';
 import { handleInboxSetup, handleInboxSync, handleWarrantyClaim } from './inbox';
 import { handleGoal, parseGoalPath } from './goalsApi';
 import { handleMission, handlePushSubscribe, parseMissionPath } from './missions';
@@ -139,9 +143,17 @@ const ROUTES: Readonly<Record<string, string>> = {
   '/api/inbox/setup': 'GET',
   '/api/inbox/sync': 'POST',
   '/api/claims/warranty': 'POST',
+  '/api/cards/catalog': 'GET',
+  '/api/cards': 'POST',
 };
 /** No session: Google's sign-in redirects, and Stripe's webhook (authenticated by its signature, not a cookie, so no CSRF check either). */
-const PUBLIC_ROUTES: Readonly<Record<string, string>> = { '/api/auth/google/login': 'GET', '/api/auth/google/callback': 'GET', '/api/webhooks/stripe': 'POST' };
+const PUBLIC_ROUTES: Readonly<Record<string, string>> = {
+  '/api/auth/google/login': 'GET',
+  '/api/auth/google/callback': 'GET',
+  '/api/webhooks/stripe': 'POST',
+  '/api/public/meta': 'GET',
+  '/api/public/manifest.webmanifest': 'GET',
+};
 
 /** `deps.fetch` is the network used for Google's token endpoint and for Stripe; production gets the policy-guarded fetch. */
 export async function handleApi(request: Request, env: Env, deps: { now?: () => Date; fetch?: typeof fetch } = {}): Promise<Response> {
@@ -167,6 +179,8 @@ export async function handleApi(request: Request, env: Env, deps: { now?: () => 
   if (publicMethod !== undefined) {
     if (request.method !== publicMethod) return json(405, { error: 'method_not_allowed', message: `Use ${publicMethod}.` }, { allow: publicMethod });
     if (path === '/api/webhooks/stripe') return handleStripeWebhook(request, env, { now: nowFn });
+    if (path === '/api/public/meta') return handlePublicMeta(env);
+    if (path === '/api/public/manifest.webmanifest') return handleManifest(env);
     const authDeps = { now: nowFn, fetch: deps.fetch ?? createGuardedFetch({ db: env.DB }) };
     return path === '/api/auth/google/login' ? handleGoogleLogin(request, env, authDeps) : handleGoogleCallback(request, env, authDeps);
   }
@@ -174,7 +188,7 @@ export async function handleApi(request: Request, env: Env, deps: { now?: () => 
   const mission = parseMissionPath(path);
   const concierge = parseConciergePath(path);
   const goal = parseGoalPath(path);
-  const method = mission !== null || concierge !== null ? 'POST' : goal !== null ? request.method : ROUTES[path];
+  const method = mission !== null || concierge !== null ? 'POST' : goal !== null ? (goal.action === 'preview' ? 'POST' : request.method) : ROUTES[path];
   if (method === undefined) return error(404, 'not_found', 'No such endpoint.');
   if (request.method !== method) return json(405, { error: 'method_not_allowed', message: `Use ${method}.` }, { allow: method });
 
@@ -219,7 +233,11 @@ export async function handleApi(request: Request, env: Env, deps: { now?: () => 
       return handleInboxSync(env, auth, { fetch: network, now: nowFn });
     case '/api/claims/warranty':
       return handleWarrantyClaim(request, env, auth, now);
+    case '/api/cards/catalog':
+      return handleCardCatalog(env, auth);
+    case '/api/cards':
+      return handleSaveCards(request, env, auth, now);
     default:
-      return json(200, await getHome(env.DB, auth.household_id, now));
+      return json(200, { ...(await getHome(env.DB, auth.household_id, now)), app_name: env.APP_NAME, inbound_domain: env.INBOUND_DOMAIN });
   }
 }

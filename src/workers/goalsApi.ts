@@ -2,6 +2,7 @@
  * src/workers/goalsApi.ts — the member's side of GoalExecutionWF.
  *
  *   POST /api/goals                    {"prompt_text": "..."}  redact, price by tier (micro_app 5 credits / research_plan 3), start GoalExecutionWF.
+ *   POST /api/goals/preview            {"prompt_text"} -> {tier, credits, max_cost_usd}: what the goal would cost, from the same rule that prices it. Stores nothing.
  *   GET  /api/goals                    the household's goals, newest first.
  *   GET  /api/goals/<id>               one goal with its task DAG, preview and production links.
  *   POST /api/goals/<id>/approve       {"approval_hash"}  publish exactly what was previewed (event goal_approval:<id>).
@@ -23,8 +24,9 @@ import { error, isAlreadyExists, json, newId } from './http';
 const GOAL_ID = /^goal_[0-9a-f]{32}$/;
 export const MAX_GOAL_PROMPT_CHARS = 2_000;
 
-export function parseGoalPath(path: string): { goal_id: string | null; action: 'create_or_list' | 'get' | 'approve' | 'decline' | 'retry' } | null {
+export function parseGoalPath(path: string): { goal_id: string | null; action: 'create_or_list' | 'preview' | 'get' | 'approve' | 'decline' | 'retry' } | null {
   if (path === '/api/goals') return { goal_id: null, action: 'create_or_list' };
+  if (path === '/api/goals/preview') return { goal_id: null, action: 'preview' };
   const m = /^\/api\/goals\/([^/]+)(?:\/(approve|decline|retry))?$/.exec(path);
   if (m === null || !GOAL_ID.test(m[1]!)) return null;
   return { goal_id: m[1]!, action: (m[2] as 'approve' | 'decline' | 'retry' | undefined) ?? 'get' };
@@ -77,6 +79,15 @@ async function createGoal(request: Request, env: Env, auth: Auth, now: Date): Pr
     .run();
   await env.GOAL_EXECUTION_WF.create({ id: goal_id, params: { goal_id, household_id: auth.household_id, attempt: 0, base_url: new URL(request.url).origin } });
   return json(202, { status: 'accepted', goal_id, tier, credits: creditsFor(tier), max_cost_usd: maxCostFor(tier) });
+}
+
+async function previewGoal(request: Request): Promise<Response> {
+  const body = await readJson(request);
+  const raw = body?.['prompt_text'];
+  if (typeof raw !== 'string' || raw.trim() === '') return error(400, 'bad_request', 'Send {"prompt_text": "..."}.');
+  if (raw.length > MAX_GOAL_PROMPT_CHARS) return error(413, 'too_long', `A goal may be at most ${MAX_GOAL_PROMPT_CHARS} characters.`);
+  const tier = classifyGoal(raw.trim());
+  return json(200, { tier, credits: creditsFor(tier), max_cost_usd: maxCostFor(tier) });
 }
 
 async function listGoals(env: Env, auth: Auth): Promise<Response> {
@@ -143,6 +154,8 @@ export async function handleGoal(request: Request, env: Env, auth: Auth, route: 
   switch (route.action) {
     case 'create_or_list':
       return post ? createGoal(request, env, auth, now) : request.method === 'GET' ? listGoals(env, auth) : error(405, 'method_not_allowed', 'Use GET or POST.');
+    case 'preview':
+      return post ? previewGoal(request) : error(405, 'method_not_allowed', 'Use POST.');
     case 'get':
       return request.method === 'GET' ? getGoal(env, auth, route.goal_id!) : error(405, 'method_not_allowed', 'Use GET.');
     default:

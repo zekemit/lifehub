@@ -1,0 +1,11 @@
+{
+  "name": "Life admin",
+  "short_name": "Life admin",
+  "description": "Card perks, refunds and return windows, found and staged for your tap.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

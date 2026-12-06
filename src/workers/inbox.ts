@@ -16,8 +16,9 @@ import { requestWarrantyClaim } from '../missions/triggers';
 import type { Env } from '../types';
 import type { Auth } from './auth';
 import { error, json } from './http';
+import { gmailOauthEnabled } from './meta';
 
-export async function handleInboxSetup(env: Pick<Env, 'DB' | 'INBOUND_DOMAIN'>, auth: Auth): Promise<Response> {
+export async function handleInboxSetup(env: Pick<Env, 'DB' | 'INBOUND_DOMAIN' | 'APP_NAME' | 'ENABLE_GMAIL_OAUTH'>, auth: Auth): Promise<Response> {
   const household = await env.DB.prepare('SELECT alias_local FROM households WHERE household_id = ? AND deleted_at IS NULL').bind(auth.household_id).first<{ alias_local: string }>();
   if (household === null) return error(401, 'unauthorized', 'Sign in again.');
   const state = await env.DB
@@ -25,6 +26,9 @@ export async function handleInboxSetup(env: Pick<Env, 'DB' | 'INBOUND_DOMAIN'>, 
     .bind(auth.household_id)
     .first<{ forwarding_confirm_code: string | null; forwarding_confirm_url: string | null; forwarding_verified_at: string | null; triage_dropped_bulk_count: number }>();
   return json(200, {
+    app_name: env.APP_NAME,
+    inbound_domain: env.INBOUND_DOMAIN,
+    gmail_oauth_enabled: gmailOauthEnabled(env),
     forwarding_address: `${household.alias_local}@${env.INBOUND_DOMAIN}`,
     gmail_filter_query: gmailFilterQuery(),
     forwarding_confirm_code: state?.forwarding_confirm_code ?? null,

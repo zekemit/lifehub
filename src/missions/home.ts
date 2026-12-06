@@ -43,6 +43,9 @@ export interface HomeCard {
   /** Set when the run halted because the credits did not cover it: where to top up, and why auto-recharge did not. */
   top_up: { endpoint: string; auto_recharge: string | null } | null;
   trigger_key: string;
+  /** The stored template this card runs, and what a run of it costs in credits (1 for a card, 3 for a claim packet). */
+  template_key: string;
+  credit_cost: number;
   title: string;
   why: string;
   r2_label: string;
@@ -75,6 +78,8 @@ interface RunRow {
   state: MissionState;
   params_json: string;
   expires_at: string | null;
+  template_key: string;
+  credit_cost: number;
 }
 
 export async function getHome(db: D1Database, household_id: string, now: Date): Promise<HomeFeed> {
@@ -103,7 +108,7 @@ export async function getHome(db: D1Database, household_id: string, now: Date): 
 
   const { results: runs } = await db
     .prepare(
-      `SELECT run_id, state, params_json, expires_at FROM mission_runs
+      `SELECT run_id, state, params_json, expires_at, template_key, credit_cost FROM mission_runs
         WHERE household_id = ? AND state IN (${HOME_STATES.map((s) => `'${s}'`).join(', ')}) AND (expires_at IS NULL OR expires_at >= ?)
         ORDER BY CASE state WHEN 'R3_LINK_ISSUED' THEN 0 WHEN 'R2_APPROVED' THEN 1 WHEN 'R2_AWAITING' THEN 2 WHEN 'INSUFFICIENT_CREDITS' THEN 3 ELSE 4 END,
                  json_extract(params_json, '$.score') DESC, created_at DESC, run_id
@@ -162,6 +167,8 @@ export async function getHome(db: D1Database, household_id: string, now: Date): 
           ? { url: link.url, merchant_domain: String(link.merchant_domain ?? ''), affiliate_program: typeof link.affiliate_program === 'string' ? link.affiliate_program : null, issued_at: String(link.issued_at ?? '') }
           : null,
       trigger_key: String(p['trigger_key'] ?? ''),
+      template_key: run.template_key,
+      credit_cost: run.credit_cost,
       title: String(p['title'] ?? ''),
       why: String(p['why'] ?? ''),
       r2_label: String(p['r2_label'] ?? ''),

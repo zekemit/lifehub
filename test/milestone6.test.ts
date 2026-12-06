@@ -1177,7 +1177,8 @@ test('INBOX API: setup returns the drop address, a Gmail filter built from the f
   const net = createGuardedFetch({ db: rt.db, fetchImpl: g.fetch, ttlMs: 0 });
 
   const s = await setup(e.env, h);
-  assert.deepEqual(Object.keys(s).sort(), ['forwarding_address', 'forwarding_confirm_code', 'forwarding_confirm_url', 'forwarding_verified_at', 'gmail_connected', 'gmail_filter_query', 'triage_dropped_bulk_count']);
+  // Milestone 8 added app_name, inbound_domain and gmail_oauth_enabled so the PWA can render the configured brand and the OAuth badge
+  assert.deepEqual(Object.keys(s).sort(), ['app_name', 'forwarding_address', 'forwarding_confirm_code', 'forwarding_confirm_url', 'forwarding_verified_at', 'gmail_connected', 'gmail_filter_query', 'gmail_oauth_enabled', 'inbound_domain', 'triage_dropped_bulk_count']);
   assert.equal(s['forwarding_address'], `${h.alias_local}@inbound.test`, 'the domain comes from the environment, not from source');
   assert.match(String(s['forwarding_address']), /^h_[a-z2-7]{10}@inbound\.test$/);
   assert.deepEqual([s['gmail_connected'], s['triage_dropped_bulk_count'], s['forwarding_confirm_code'], s['forwarding_confirm_url'], s['forwarding_verified_at']], [false, 0, null, null, null]);
