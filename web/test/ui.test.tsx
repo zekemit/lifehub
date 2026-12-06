@@ -119,7 +119,7 @@ test('WELCOME: the cash-recovery headline, the configured brand, a sample receip
   assert.ok(!markup.includes('href="/api/auth/google/login'), 'with the 18+ box unticked the button is not a link');
   assert.match(markup, /aria-disabled="true"/);
   assert.ok(markup.includes('type="checkbox"'));
-  assert.ok(!new RegExp('hay' + 'es|ask' + 'hayes', 'i').test(markup));
+  assert.ok(!new RegExp('ha' + 'yes|ask' + 'ha' + 'yes', 'i').test(markup));
 });
 
 test('WELCOME: with the 18+ box ticked the button becomes the Google link carrying the attestation the Worker requires', () => {

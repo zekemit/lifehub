@@ -31,12 +31,14 @@ test('saveCardsFlow: saves, then syncs the calendar only when one is connected; 
 
 test('uploadFlow: a bad file is refused before any request; a good one reports accepted or duplicate; server errors keep their message', async () => {
   let sent = 0;
-  const api = (res: () => Promise<{ status: 'accepted' | 'duplicate'; instance_id: string; sha256: string }>) => ({ uploadStatement: async () => (sent += 1, res()) });
+  const names: string[] = [];
+  const api = (res: () => Promise<{ status: 'accepted' | 'duplicate'; instance_id: string; sha256: string }>) => ({ uploadStatement: async (_body: Blob, name: string) => (sent += 1, names.push(name), res()) });
   const body = new Blob(['x']);
   const ok = (status: 'accepted' | 'duplicate') => () => Promise.resolve({ status, instance_id: 'i', sha256: 's' });
   assert.deepEqual(await uploadFlow(api(ok('accepted')), { name: 'a.csv', size: 10, head: 'Date,', body }), { ok: true, status: 'accepted' });
   assert.deepEqual(await uploadFlow(api(ok('duplicate')), { name: 'a.txt', size: 10, head: 'text', body }), { ok: true, status: 'duplicate' });
   assert.equal(sent, 2);
+  assert.deepEqual(names, ['a.csv', 'a.txt'], 'the server is told the real file name (it decides csv or text from it)');
   const pdf = await uploadFlow(api(ok('accepted')), { name: 'a.txt', size: 10, head: '%PDF-1.7', body });
   assert.equal(pdf.ok, false);
   assert.match((pdf as { message: string }).message, /PDF/);

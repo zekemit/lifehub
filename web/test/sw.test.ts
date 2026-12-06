@@ -69,7 +69,7 @@ test('SW source: no push payload is read, nothing is cached, no fetch intercepti
   assert.ok(!/\.data\b/.test(code.replace(/data:\s*\{/g, '')), 'event.data is never read');
   assert.ok(!/\bcaches\b|cache\.put|cache\.add/.test(code), 'nothing is cached');
   assert.ok(!/addEventListener\('fetch'/.test(SOURCE), 'the worker intercepts no requests');
-  assert.ok(!new RegExp('hay' + 'es|ask' + 'hayes', 'i').test(SOURCE));
+  assert.ok(!new RegExp('ha' + 'yes|ask' + 'ha' + 'yes', 'i').test(SOURCE));
   assert.deepEqual(Object.keys(boot(reply({})).listeners).sort(), ['activate', 'install', 'notificationclick', 'push']);
 });
 
