@@ -1,10 +1,8 @@
 import { useState } from 'react';
-import { ApiError, type AutoRecharge, type CreditBalance, type Pack } from '../lib/api';
+import { ApiError, type Api, type AutoRecharge, type CreditBalance, type Pack } from '../lib/api';
+import { capChoicesFor, chooseCap, nextAutoRecharge, startCheckout } from '../lib/flows';
 import { creditsLabel, formatCents } from '../lib/format';
 import { Alert, Button, Card, Modal, cx } from './ui';
-
-/** Monthly auto-recharge spend caps the member can pick (the Worker accepts any whole cent amount from the pack price to $500). */
-export const CAP_CHOICES_CENTS = [2000, 5000, 10000, 20000] as const;
 
 export interface TopUpPanelProps {
   balance: CreditBalance;
@@ -23,7 +21,8 @@ export function TopUpPanel({ balance, reason, buying, error, autoRechargeBusy, r
   const [sku, setSku] = useState<Pack['sku']>(auto?.pack_sku ?? 'pack_10');
   const [cap, setCap] = useState<number>(auto?.monthly_cap_cents ?? 2000);
   const pack = balance.packs.find((p) => p.sku === sku);
-  const capChoices = CAP_CHOICES_CENTS.filter((c) => pack === undefined || c >= pack.price_cents);
+  const capChoices = capChoicesFor(pack?.price_cents);
+  const shownCap = chooseCap(capChoices, cap);
   return (
     <div className="flex flex-col gap-4">
       {reason ? <Alert tone="warn">{reason}</Alert> : null}
@@ -61,7 +60,7 @@ export function TopUpPanel({ balance, reason, buying, error, autoRechargeBusy, r
         </label>
         <label className="flex items-center justify-between gap-3 text-sm">
           <span>Monthly limit</span>
-          <select className="min-h-11 rounded-lg bg-white px-2 ring-1 ring-slate-300 dark:bg-slate-800 dark:ring-slate-600" value={capChoices.includes(cap as never) ? cap : (capChoices[0] ?? cap)} onChange={(e) => setCap(Number(e.target.value))}>
+          <select className="min-h-11 rounded-lg bg-white px-2 ring-1 ring-slate-300 dark:bg-slate-800 dark:ring-slate-600" value={shownCap} onChange={(e) => setCap(Number(e.target.value))}>
             {capChoices.map((c) => (
               <option key={c} value={c}>{formatCents(c)}</option>
             ))}
@@ -75,7 +74,7 @@ export function TopUpPanel({ balance, reason, buying, error, autoRechargeBusy, r
             variant={auto?.enabled ? 'secondary' : 'primary'}
             busy={autoRechargeBusy}
             disabled={auto === null}
-            onClick={() => onAutoRecharge({ enabled: auto?.enabled !== true, pack_sku: sku, monthly_cap_cents: capChoices.includes(cap as never) ? cap : (capChoices[0] ?? cap) })}
+            onClick={() => onAutoRecharge(nextAutoRecharge(auto, sku, shownCap))}
           >
             {auto?.enabled ? 'Turn off' : 'Turn on'}
           </Button>
@@ -93,7 +92,7 @@ export function TopUpModal({ open, onClose, balance, reason, returned, api, onCh
   balance: CreditBalance | null;
   reason?: string | undefined;
   returned?: 'success' | 'canceled' | null;
-  api: { checkout: (sku: Pack['sku']) => Promise<{ checkout_url: string }>; autoRecharge: (s: { enabled: boolean; pack_sku?: Pack['sku']; monthly_cap_cents?: number }) => Promise<unknown> };
+  api: Pick<Api, 'checkout' | 'autoRecharge'>;
   onChanged: () => void;
 }) {
   const [buying, setBuying] = useState<Pack['sku'] | null>(null);
@@ -114,10 +113,8 @@ export function TopUpModal({ open, onClose, balance, reason, returned, api, onCh
           onBuy={(sku) => {
             setError(null);
             setBuying(sku);
-            api.checkout(sku).then(
-              (s) => {
-                window.location.assign(s.checkout_url);
-              },
+            startCheckout(api, sku, (url) => window.location.assign(url)).then(
+              () => undefined,
               (err: unknown) => {
                 setBuying(null);
                 setError(err instanceof ApiError ? err.message : 'Checkout could not start. Try again.');

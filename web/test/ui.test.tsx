@@ -122,6 +122,13 @@ test('WELCOME: the cash-recovery headline, the configured brand, a sample receip
   assert.ok(!new RegExp('hay' + 'es|ask' + 'hayes', 'i').test(markup));
 });
 
+test('WELCOME: with the 18+ box ticked the button becomes the Google link carrying the attestation the Worker requires', () => {
+  const on = render(<WelcomeView meta={META} initiallyAdult />);
+  assert.match(on, /<a href="\/api\/auth\/google\/login\?attest_18=1"[^>]*aria-disabled="false"/);
+  assert.ok(!words(<WelcomeView meta={META} initiallyAdult />).includes('Confirm you are 18 or older to continue'));
+  assert.match(on, /type="checkbox"[^>]*checked=""/);
+});
+
 test('WELCOME: with no meta yet the brand slot is empty (never a hardcoded name), and the sample receipt is labelled as a sample', () => {
   const t = words(<WelcomeView meta={null} />);
   assert.ok(!t.includes('Configured Brand'));
@@ -153,6 +160,7 @@ test('ONBOARDING step 1 (cards): loading, error, empty, full (selected, saved, c
   assert.ok(t.includes('9 credits tracked · up to $580/yr'), t);
   assert.equal(count(full, /aria-pressed="true"/g), 1, 'one card is selected');
   assert.equal(count(full, /aria-pressed="false"/g), 1);
+  assert.equal(count(full, /aria-disabled="true"/g), 1, 'a coming-soon card cannot be picked');
   assert.ok(t.includes('Find my savings') && t.includes('Skip for now'));
   assert.equal(isDisabled(render(<CardsStep {...base} catalog={ready(catalog())} />), 'Find my savings'), true, 'nothing selected: save is disabled');
   assert.equal(isDisabled(full, 'Find my savings'), false, 'a card is selected: save is enabled');
@@ -209,7 +217,9 @@ test('ONBOARDING step 3 (statement and alerts): the drop zone, upload results an
 const homeProps = { credits: ready(balance()), busy: {}, errors: {}, now: new Date('2026-12-01T12:00:00Z'), onAction: noop, onRetry: noop, onRetryCredits: noop, onOpenTopUp: noop, onGoOnboarding: noop };
 
 test('HOME: loading, error with retry, empty with a way forward, and the full feed', () => {
-  assert.ok(render(<HomePanel {...homeProps} feed={loading()} />).includes('data-testid="skeleton"'));
+  const loadingMarkup = render(<HomePanel {...homeProps} feed={loading()} />);
+  assert.ok(loadingMarkup.includes('data-testid="skeleton"'));
+  assert.equal(count(loadingMarkup, /h-4 rounded bg-slate-200/g), 6, 'the loading placeholder has six lines');
   const err = words(<HomePanel {...homeProps} feed={failed(new Error('The feed is down'))} />);
   assert.ok(err.includes('The feed is down') && err.includes('Try again'));
   const empty = words(<HomePanel {...homeProps} feed={ready(feed([], { found_cents: 0, filed_count: 0, waiting_count: 0 }))} />);
@@ -257,7 +267,11 @@ test('HOME mission card: category, recoverable dollars, credit cost, evidence yo
   assert.ok(halted.includes('Out of credits') && halted.includes('cap reached') && halted.includes('Top up credits') && halted.includes('Retry'));
   assert.ok(words(<MissionCard {...props} card={card({ unconfirmed: true })} />).includes('Needs your history to confirm'));
   assert.ok(words(<MissionCard {...props} card={card()} error="That did not go through." />).includes('That did not go through.'));
-  assert.match(render(<MissionCard {...props} busy="start" card={card()} />), /aria-busy="true"/);
+  const busy = render(<MissionCard {...props} busy="start" card={card()} />);
+  assert.match(busy, /aria-busy="true"/);
+  assert.equal(isDisabled(busy, 'Stage the booking'), true, 'the button that is working is disabled');
+  assert.equal(isDisabled(busy, 'Not for me'), true, 'and so is the other one while it runs');
+  assert.equal(isDisabled(render(<MissionCard {...props} busy={null} card={card()} />), 'Not for me'), false);
   assert.ok(words(<MissionCard {...props} card={card({ state: 'CONFIRMED' })} />).includes('Nothing to do on this card yet.'));
 });
 
@@ -277,6 +291,7 @@ test('TOP-UP: the three non-expiring packs with prices, the two buckets, the rea
   const t = words(<TopUpPanel {...base} />);
   for (const s of ['10 credits', '25 credits', '60 credits', '$9.99', '$19.99', '$39.99', 'never expire', '4 monthly', '3 purchased', 'Monthly credits are used first', 'Auto-recharge', 'Off']) assert.ok(t.includes(s), s);
   assert.ok(t.includes('Buy a pack first so Stripe can save your card'));
+  assert.equal(count(m, /· never expire/g), 3, 'each pack says its credits never expire');
   assert.ok(words(<TopUpPanel {...base} reason={'"Annual fee" needs 1 credit.'} />).includes('"Annual fee" needs 1 credit.'));
   assert.ok(words(<TopUpPanel {...base} returned="success" />).includes('Your credits land in a few seconds'));
   assert.ok(words(<TopUpPanel {...base} returned="canceled" />).includes('Nothing was charged'));
@@ -287,6 +302,8 @@ test('TOP-UP: the three non-expiring packs with prices, the two buckets, the rea
   assert.match(render(<TopUpPanel {...base} buying="pack_25" />), /aria-busy="true"/);
   const caps = render(<TopUpPanel {...base} />);
   for (const cap of ['$20', '$50', '$100', '$200']) assert.ok(caps.includes(`>${cap}<`), cap);
+  const big = render(<TopUpPanel {...base} balance={balance({ auto_recharge: { enabled: false, pack_sku: 'pack_60', monthly_cap_cents: 5000, spent_this_month_cents: 0, has_payment_method: true } })} />);
+  assert.ok(!big.includes('>$20<') && big.includes('>$50<'), 'the $39.99 pack cannot be given a $20 monthly limit');
 });
 
 // ─── /goals ─────────────────────────────────────────────────────────────────
@@ -350,6 +367,7 @@ test('GOALS lists: live apps with Launch links (only completed goals with a safe
   assert.equal(count(live, /Launch<\/a>/g), 1);
   assert.match(live, /<a href="https:\/\/app\.test\/apps\/hh_1\/recipes" target="_blank" rel="noopener noreferrer"/);
   assert.ok(live.includes('Jo Recipe Book') && !live.includes('javascript:'));
+  assert.ok(!render(<LiveApps goals={[goal({ status: 'EXECUTING', prod_url: 'https://app.test/apps/hh_1/early' })]} />).includes('Launch'), 'only finished goals are live');
   assert.equal(render(<LiveApps goals={[goal()]} />), '');
   const past = render(<PastGoals goals={[done, goal({ goal_id: 'goal_e', status: 'DECLINED' })]} selected="goal_a" onSelect={noop} />);
   assert.ok(past.includes('Done') && past.includes('Declined (credits refunded)') && count(past, /aria-pressed="true"/g) === 1);
@@ -371,6 +389,10 @@ test('RECEIPT: loading, error, empty, and the full five sections with proof quot
   assert.match(m, /data-testid="receipt-found">\$300</);
   assert.match(m, /<img src="\/api\/receipt\/share-card\.svg" alt="Your achievement card/);
   assert.ok(t.includes('No merchants, cards, dates or names'));
+  assert.ok(t.includes('Open Home'), 'a waiting card links to Home');
+  const zero = render(<ReceiptPanel {...props} receipt={ready({ receipt: receipt({ found: { total_cents: 30_000, lines: [{ text: 'Noticed a price rise', cents: 0, claim_id: 'k9' }] } }) })} />);
+  assert.ok(zero.includes('Noticed a price rise') && !zero.includes('shrink-0">$0<'), 'a line worth nothing shows no amount');
+  assert.ok(!words(<ReceiptPanel {...props} receipt={ready({ receipt: receipt({ waiting: [] }) })} />).includes('Open Home'));
   const quiet = words(<ReceiptPanel {...props} receipt={ready({ receipt: receipt({ waiting: [], done: { lines: [], counts: { documents_filed: 0, facts_updated: 0, habits_decayed: 0, missions_completed: 0 } } }) })} />);
   assert.ok(quiet.includes('Nothing is waiting on you.') && quiet.includes('Nothing finished this week yet.'), 'partial: some sections empty, the rest full');
   assert.ok(words(<ReceiptPanel {...props} error="The receipt could not be generated." receipt={ready({ receipt: receipt() })} />).includes('The receipt could not be generated.'));
@@ -388,6 +410,7 @@ test('SETTINGS: privacy guarantees, inbox status with manual sync, billing with 
   for (const s of ['SSNs, account and card numbers are masked', 'one-time codes', 'You approve every step', 'Encrypted vault']) assert.ok(t.includes(s) || GUARANTEES.some((g) => g.body.includes(s) || g.title.includes(s)), s);
   for (const s of ['h_ab12cd34ef@in.configured.test', 'Forwarding not verified yet', '0 promotional emails skipped so far', 'Native Gmail OAuth — Coming after Google CASA audit', 'Plan: monthly', '7 credits (4 monthly · 3 purchased, never expire)', 'Auto-recharge is off.', 'Top up or change auto-recharge', 'Signed in as member@example.org', 'Sign out']) assert.ok(t.includes(s), s);
   assert.ok(!t.includes('Sync Gmail now'), 'manual sync is offered only with a connected Gmail');
+  assert.ok(!/data-testid="auto-recharge"[^>]*hidden/.test(render(<SettingsPanel {...props} />)), 'the auto-recharge line is visible');
 
   const connected = words(<SettingsPanel {...props} setup={ready(setup({ gmail_connected: true, forwarding_verified_at: '2026-12-01T00:00:00Z' }))} syncResult={{ mode: 'incremental', seen: 5, ingested: 3, duplicates: 1, dropped_bulk: 1, skipped: 0, has_more: true, truncated: false, history_id: '9' }} />);
   assert.ok(connected.includes('Sync Gmail now') && connected.includes('Forwarding verified') && connected.includes('Read 5 messages: 3 new, 1 already had, 1 promotions skipped.') && connected.includes('sync again'));

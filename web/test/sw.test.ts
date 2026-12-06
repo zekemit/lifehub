@@ -87,6 +87,13 @@ test('SW push: asks /api/home (with the session cookie), then shows only generic
   }
 });
 
+test('SW push: a response that is not ok is never read, even if its body looks like a feed', async () => {
+  const sw = boot(reply({ header: { waiting_count: 9 }, app_name: 'Leaked Name' }, false));
+  await sw.run('push', pushEvent());
+  assert.equal(sw.shown[0]!.title, 'Something is waiting');
+  assert.equal(sw.shown[0]!.options['body'], 'Open the app to see what is ready for your tap.');
+});
+
 test('SW push: when /api/home cannot be read (signed out, offline, bad body) a generic notification is still shown', async () => {
   for (const fetchImpl of [reply({}, false), async () => { throw new Error('offline'); }, reply({ header: null }), reply(null)]) {
     const sw = boot(fetchImpl as never);

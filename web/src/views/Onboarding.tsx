@@ -4,9 +4,8 @@ import { Alert, Badge, Button, Card, CopyButton, EmptyState, RemoteView, cx } fr
 import { ApiError, type CardCatalog, type InboxSetup } from '../lib/api';
 import { formatCents, safeHttpUrl } from '../lib/format';
 import { useRemote, usePoll } from '../lib/hooks';
-import { shouldPollInbox } from '../lib/poll';
+import { inboxPollingEnabled, saveCardsFlow, uploadFlow } from '../lib/flows';
 import { enablePush, pushSupported } from '../lib/push';
-import { statementFileProblem } from '../lib/pushKey';
 import { navigate } from '../lib/router';
 import type { Remote } from '../lib/remote';
 
@@ -224,7 +223,7 @@ export function OnboardingView() {
   usePoll(async () => {
     const next = await api.inboxSetup();
     setup.set(next);
-  }, open === 2 && shouldPollInbox(setupData));
+  }, inboxPollingEnabled(open, setupData));
 
   const chosen: ReadonlySet<string> = selected ?? new Set(catalog.state.status === 'ready' ? catalog.state.data.cards.filter((c) => c.saved).map((c) => c.card_product) : []);
   const markDone = (n: number): void => {
@@ -237,13 +236,7 @@ export function OnboardingView() {
     setSaving(true);
     setSaveError(null);
     try {
-      await api.saveCards([...chosen]);
-      // a connected calendar adds free evenings to the cards; without one the sweep that saving started is already staging them
-      if (me?.calendar_connected === true) {
-        await api.calendarSync().catch((err: unknown) => {
-          if (!(err instanceof ApiError && err.status === 409)) throw err;
-        });
-      }
+      await saveCardsFlow(api, [...chosen], me?.calendar_connected === true);
       catalog.reload();
       markDone(1);
     } catch (err) {
@@ -257,20 +250,11 @@ export function OnboardingView() {
     setUploadError(null);
     setUploaded(null);
     const head = await file.slice(0, 5).text();
-    const problem = statementFileProblem(file.name, file.size, head);
-    if (problem !== null) {
-      setUploadError(problem);
-      return;
-    }
     setUploading(true);
-    try {
-      const res = await api.uploadStatement(file, file.name);
-      setUploaded(res.status);
-    } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : 'The upload failed. Try again.');
-    } finally {
-      setUploading(false);
-    }
+    const out = await uploadFlow(api, { name: file.name, size: file.size, head, body: file });
+    setUploading(false);
+    if (out.ok) setUploaded(out.status);
+    else setUploadError(out.message);
   };
 
   const turnOnPush = async (): Promise<void> => {

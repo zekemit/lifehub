@@ -5,7 +5,7 @@ import { ApiError, type Goal, type GoalDetail, type GoalPreview } from '../lib/a
 import { creditsLabel, formatUsd, safeHttpUrl } from '../lib/format';
 import { QUICK_STARTS, STATUS_LABELS, TASK_LABELS, currentTask, failureText, isTerminalGoal, selfCorrections } from '../lib/goalUi';
 import { useRemote, usePoll } from '../lib/hooks';
-import { shouldPollGoal } from '../lib/poll';
+import { PREVIEW_DEBOUNCE_MS, goalPollingEnabled } from '../lib/flows';
 import type { Remote } from '../lib/remote';
 
 // ─── composer ───────────────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ function GoalDetailPanel({ goalId, onChanged }: { goalId: string; onChanged: () 
       onChanged();
       reloadCredits();
     }
-  }, shouldPollGoal(status) || deciding);
+  }, goalPollingEnabled(status, deciding));
 
   return (
     <RemoteView state={detail.state} onRetry={detail.reload} loadingLines={5}>
@@ -303,7 +303,7 @@ export function GoalsView() {
         (p) => !cancelled && setPreview({ status: 'ready', data: p }),
         (err: unknown) => !cancelled && setPreview({ status: 'error', message: err instanceof ApiError ? err.message : 'The cost could not be checked.' }),
       );
-    }, 400);
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       clearTimeout(t);

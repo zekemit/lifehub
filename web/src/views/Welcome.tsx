@@ -27,8 +27,8 @@ export function SampleReceipt() {
   );
 }
 
-export function WelcomeView({ meta }: { meta: PublicMeta | null }) {
-  const [adult, setAdult] = useState(false);
+export function WelcomeView({ meta, initiallyAdult = false }: { meta: PublicMeta | null; initiallyAdult?: boolean }) {
+  const [adult, setAdult] = useState(initiallyAdult);
   const brand = meta?.app_name ?? '';
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-xl flex-col gap-6 px-4 pb-12 pt-8">

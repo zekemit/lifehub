@@ -3,6 +3,7 @@ import { useApp } from '../app/context';
 import { Alert, Badge, Button, Card, EmptyState, RemoteView, cx } from '../components/ui';
 import { ApiError, type CreditBalance, type EvidenceChip, type HomeCard, type HomeFeed } from '../lib/api';
 import { creditsLabel, formatCents, relativeDays, safeHttpUrl } from '../lib/format';
+import { cardActionFlow } from '../lib/flows';
 import { useRemote, usePoll } from '../lib/hooks';
 import { BUTTON_LABELS, categoryOf, cardActions, isWorking, missionCall, workingLabel, type CardAction } from '../lib/missionUi';
 import { navigate } from '../lib/router';
@@ -199,30 +200,25 @@ export function HomeView() {
   }, [feed, openTopUp]);
 
   const act = async (card: HomeCard, action: CardAction): Promise<void> => {
-    if (action === 'topup') {
-      openTopUp(`"${card.title}" needs ${creditsLabel(card.credit_cost)}.`);
-      return;
-    }
-    const call = missionCall(action);
-    if (call === null) return;
-    if (call === 'approve' && card.payload_hash === null) return;
+    if (action !== 'topup' && missionCall(action) === null) return;
     setBusy((b) => ({ ...b, [card.run_id]: action }));
     setErrors((e) => ({ ...e, [card.run_id]: undefined }));
+    const out = await cardActionFlow(api, card, action);
     try {
-      await api.mission(card.run_id, call, call === 'approve' && card.payload_hash !== null ? { payload_hash: card.payload_hash } : undefined);
-      home.set(await api.home());
-      reloadCredits();
-    } catch (err) {
-      const short = err instanceof ApiError ? err.insufficientCredits : null;
-      if (short !== null) {
-        openTopUp(`This needs ${creditsLabel(short.needed)} and you have ${creditsLabel(short.balance)}.`);
-        home.reload();
-      } else if (err instanceof ApiError && err.status === 409 && err.code === 'payload_changed') {
+      if (out.kind === 'topup' || out.kind === 'short') {
+        openTopUp(out.reason);
+        if (out.kind === 'short') home.reload();
+      } else if (out.kind === 'done') {
+        home.set(await api.home());
+        reloadCredits();
+      } else if (out.kind === 'changed') {
         setErrors((e) => ({ ...e, [card.run_id]: 'This card changed. We refreshed it; review it again.' }));
         home.reload();
-      } else {
-        setErrors((e) => ({ ...e, [card.run_id]: err instanceof ApiError ? err.message : 'That did not go through. Try again.' }));
+      } else if (out.kind === 'error') {
+        setErrors((e) => ({ ...e, [card.run_id]: out.message }));
       }
+    } catch (err) {
+      setErrors((e) => ({ ...e, [card.run_id]: err instanceof ApiError ? err.message : 'That did not go through. Try again.' }));
     } finally {
       setBusy((b) => ({ ...b, [card.run_id]: undefined }));
     }
