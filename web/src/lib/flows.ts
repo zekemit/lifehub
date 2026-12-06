@@ -3,9 +3,9 @@
  * show the result, so each rule (when the calendar sync is skipped, what a 402 means, which settings a toggle sends) is tested without a browser.
  */
 
-import { ApiError, type Api, type AutoRecharge, type HomeCard, type Pack } from './api';
+import { ApiError, type Api, type AutoRecharge, type HomeCard, type MissionState, type Pack } from './api';
 import { creditsLabel } from './format';
-import { missionCall, type CardAction } from './missionUi';
+import { isWorking, missionCall, type CardAction } from './missionUi';
 import { shouldPollGoal, shouldPollInbox } from './poll';
 import { statementFileProblem } from './pushKey';
 
@@ -63,6 +63,27 @@ export async function cardActionFlow(api: Pick<Api, 'mission'>, card: Pick<HomeC
     return { kind: 'error', message: err instanceof ApiError ? err.message : 'That did not go through. Try again.' };
   }
 }
+
+/**
+ * A tap is answered with 202 before the Workflow has moved the run on, so the very next read of Home can still show the state the member acted on.
+ * Each accepted tap is remembered as {state it was in, when}; Home keeps polling while the card is still in that state, for at most a minute.
+ */
+export type Pending = Record<string, { state: MissionState; at: number }>;
+export const PENDING_ACTION_TTL_MS = 60_000;
+
+/** Drops a pending tap once its card has changed state or left Home, or after the time limit. */
+export function prunePending(pending: Pending, cards: ReadonlyArray<Pick<HomeCard, 'run_id' | 'state'>>, now: number): Pending {
+  const out: Pending = {};
+  for (const [run_id, p] of Object.entries(pending)) {
+    const card = cards.find((c) => c.run_id === run_id);
+    if (card !== undefined && card.state === p.state && now - p.at < PENDING_ACTION_TTL_MS) out[run_id] = p;
+  }
+  return out;
+}
+
+/** Home polls while a card is being worked on, or while a tap the member made has not shown up in the card's state yet. */
+export const homePollingEnabled = (cards: ReadonlyArray<Pick<HomeCard, 'run_id' | 'state' | 'payload_hash'>>, pending: Pending, now: number): boolean =>
+  cards.some(isWorking) || Object.keys(prunePending(pending, cards, now)).length > 0;
 
 // ─── credits ────────────────────────────────────────────────────────────────
 

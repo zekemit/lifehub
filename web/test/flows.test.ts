@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, type AutoRecharge } from '../src/lib/api';
 import {
-  CAP_CHOICES_CENTS, PREVIEW_DEBOUNCE_MS, capChoicesFor, cardActionFlow, chooseCap, goalPollingEnabled, inboxPollingEnabled, nextAutoRecharge, saveCardsFlow, startCheckout, uploadFlow,
+  CAP_CHOICES_CENTS, PENDING_ACTION_TTL_MS, PREVIEW_DEBOUNCE_MS, capChoicesFor, cardActionFlow, chooseCap, goalPollingEnabled, homePollingEnabled, inboxPollingEnabled, nextAutoRecharge, prunePending, saveCardsFlow, startCheckout, uploadFlow,
 } from '../src/lib/flows';
 
 const apiError = (status: number, code: string, body: Record<string, unknown> = {}): ApiError => new ApiError(status, code, `message for ${code}`, body);
@@ -114,4 +114,22 @@ test('goals: the cost is asked for 400 ms after typing stops; a goal is polled w
     assert.equal(goalPollingEnabled(s, false), false, s);
     assert.equal(goalPollingEnabled(s, true), true, `${s} right after a decision`);
   }
+});
+
+test('Home keeps polling after an accepted tap until the card\'s state moves (or a minute passes), then stops', () => {
+  const staged = { run_id: 'run_1', state: 'R1_STAGED' as const, payload_hash: null };
+  const moved = { ...staged, state: 'R2_AWAITING' as const, payload_hash: 'h' };
+  const t0 = 1_000_000;
+  const pending = { run_1: { state: 'R1_STAGED' as const, at: t0 } };
+  assert.equal(PENDING_ACTION_TTL_MS, 60_000);
+  assert.equal(homePollingEnabled([staged], {}, t0), false, 'a staged card nobody touched is not polled');
+  assert.equal(homePollingEnabled([staged], pending, t0 + 1000), true, 'tapped, and the card still says R1_STAGED: the Workflow has not moved it yet');
+  assert.equal(homePollingEnabled([moved], pending, t0 + 1000), false, 'the state moved on to something with a button: the poll can stop');
+  assert.equal(homePollingEnabled([], pending, t0 + 1000), false, 'the card left Home');
+  assert.equal(homePollingEnabled([staged], pending, t0 + PENDING_ACTION_TTL_MS - 1), true);
+  assert.equal(homePollingEnabled([staged], pending, t0 + PENDING_ACTION_TTL_MS), false, 'a tap that never shows up stops being waited for after a minute');
+  assert.equal(homePollingEnabled([{ ...staged, state: 'COMPILED' }], {}, t0), true, 'a card the Workflow is working on is polled with no pending tap');
+  assert.deepEqual(prunePending(pending, [staged], t0), pending);
+  assert.deepEqual(prunePending(pending, [moved], t0), {});
+  assert.deepEqual(prunePending({ ...pending, run_2: { state: 'R1_STAGED', at: t0 } }, [staged, { run_id: 'run_2', state: 'R2_AWAITING' }], t0), pending, 'each run is judged on its own');
 });

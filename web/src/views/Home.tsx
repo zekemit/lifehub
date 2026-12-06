@@ -3,7 +3,7 @@ import { useApp } from '../app/context';
 import { Alert, Badge, Button, Card, EmptyState, RemoteView, cx } from '../components/ui';
 import { ApiError, type CreditBalance, type EvidenceChip, type HomeCard, type HomeFeed } from '../lib/api';
 import { creditsLabel, formatCents, relativeDays, safeHttpUrl } from '../lib/format';
-import { cardActionFlow } from '../lib/flows';
+import { cardActionFlow, homePollingEnabled, prunePending, type Pending } from '../lib/flows';
 import { useRemote, usePoll } from '../lib/hooks';
 import { BUTTON_LABELS, categoryOf, cardActions, isWorking, missionCall, workingLabel, type CardAction } from '../lib/missionUi';
 import { navigate } from '../lib/router';
@@ -181,11 +181,14 @@ export function HomeView() {
   const announced = useRef(new Set<string>());
   const feed = home.state;
 
-  // keep polling only while MissionRunWF is still working on a card
-  const working = feed.status === 'ready' && feed.data.cards.some(isWorking);
+  // keep polling while MissionRunWF is working on a card, or a tap has not shown up in its card's state yet
+  const [pending, setPending] = useState<Pending>({});
+  const polling = feed.status === 'ready' && homePollingEnabled(feed.data.cards, pending, Date.now());
   usePoll(async () => {
-    home.set(await api.home());
-  }, working);
+    const next = await api.home();
+    home.set(next);
+    setPending((p) => prunePending(p, next.cards, Date.now()));
+  }, polling);
 
   // a card that halted for credits opens the top-up modal once
   useEffect(() => {
@@ -209,7 +212,10 @@ export function HomeView() {
         openTopUp(out.reason);
         if (out.kind === 'short') home.reload();
       } else if (out.kind === 'done') {
-        home.set(await api.home());
+        const was = { state: card.state, at: Date.now() };
+        const next = await api.home();
+        setPending((p) => prunePending({ ...p, [card.run_id]: was }, next.cards, Date.now()));
+        home.set(next);
         reloadCredits();
       } else if (out.kind === 'changed') {
         setErrors((e) => ({ ...e, [card.run_id]: 'This card changed. We refreshed it; review it again.' }));
